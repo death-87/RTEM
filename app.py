@@ -211,7 +211,6 @@ def main():
         if ubicacion is not None:
             lat, lon = ubicacion
             st.link_button("🗺️ Abrir en Google Maps", "https://www.google.com/maps/search/?" + urlencode({"api": 1, "query": f"{lat},{lon}"}), use_container_width=True)
-            st.map(pd.DataFrame({"lat": [lat], "lon": [lon]}), zoom=15)
         elif claves["geo"] or (claves["lat"] and claves["lon"]):
             st.caption("Este registro no tiene coordenadas decimales válidas.")
 

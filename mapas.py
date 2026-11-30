@@ -1,60 +1,62 @@
-"""Imagen de ubicación compartida por la vista previa y la ficha PDF."""
-from io import BytesIO
-import math
-from urllib.request import Request, urlopen
+"""Vista de Google Maps y captura para la ficha PDF."""
+import shutil
+from urllib.parse import urlencode
 
-from PIL import Image, ImageDraw
 import streamlit as st
 
 from diseno import preparar_mapa
 
-TAMANO_TESELA = 256
-ZOOM = 16
+ANCHO_CAPTURA = 1000
+ALTO_CAPTURA = 600
 
 
-@st.cache_data(ttl=86400, max_entries=512, show_spinner=False)
-def tesela(x, y):
-    url = f'https://tile.openstreetmap.org/{ZOOM}/{x}/{y}.png'
-    solicitud = Request(url, headers={'User-Agent': 'RTEM/1.0 (https://github.com/death-87/RTEM)'})
-    with urlopen(solicitud, timeout=3) as respuesta:
-        return respuesta.read()
+def url_mapa(ubicacion):
+    lat, lon = ubicacion
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ValueError('Coordenadas fuera del mapa.')
+    return 'https://maps.google.com/maps?' + urlencode({
+        'q': f'{lat},{lon}', 'hl': 'es', 'z': 16, 'output': 'embed',
+    })
 
 
-def imagen_mapa(lat, lon):
-    """Centra el marcador en una imagen de OpenStreetMap con créditos visibles."""
-    if not (-85.05112878 <= lat <= 85.05112878 and -180 <= lon <= 180):
-        raise ValueError('Coordenadas fuera del mapa base.')
-    total = 2 ** ZOOM
-    mundo = total * TAMANO_TESELA
-    x = round((lon + 180) / 360 * mundo)
-    y = round((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * mundo)
-    ancho, alto = 512, 320
-    izquierda, arriba = x - ancho // 2, y - alto // 2
-    imagen = Image.new('RGB', (ancho, alto), '#edf1f4')
-    for columna in range(izquierda // TAMANO_TESELA, (izquierda + ancho - 1) // TAMANO_TESELA + 1):
-        for fila in range(max(0, arriba // TAMANO_TESELA),
-                          min(total, (arriba + alto - 1) // TAMANO_TESELA + 1)):
-            with Image.open(BytesIO(tesela(columna % total, fila))) as pieza:
-                imagen.paste(pieza.convert('RGB'),
-                             (columna * TAMANO_TESELA - izquierda, fila * TAMANO_TESELA - arriba))
-    dibujo = ImageDraw.Draw(imagen)
-    cx, cy = ancho // 2, alto // 2
-    dibujo.polygon([(cx - 9, cy - 13), (cx + 9, cy - 13), (cx, cy)], fill='#b91c1c', outline='white')
-    dibujo.ellipse((cx - 11, cy - 29, cx + 11, cy - 7), fill='#b91c1c', outline='white', width=2)
-    dibujo.ellipse((cx - 3, cy - 21, cx + 3, cy - 15), fill='white')
-    credito = '© OpenStreetMap contributors · openstreetmap.org/copyright'
-    dibujo.rectangle((0, alto - 21, ancho, alto), fill='white')
-    dibujo.text((6, alto - 17), credito, fill='#1f2937')
-    salida = BytesIO()
-    imagen.save(salida, format='PNG')
-    return salida.getvalue()
+def capturar_mapa(url):
+    from playwright.sync_api import sync_playwright
+
+    ejecutable = shutil.which('chromium') or shutil.which('google-chrome')
+    if ejecutable is None:
+        raise RuntimeError('El servidor necesita Chromium para capturar el mapa.')
+    with sync_playwright() as playwright:
+        navegador = playwright.chromium.launch(executable_path=ejecutable, timeout=8000)
+        try:
+            pagina = navegador.new_page(
+                viewport={'width': ANCHO_CAPTURA, 'height': ALTO_CAPTURA},
+                device_scale_factor=1, locale='es-CL',
+            )
+            respuesta = pagina.goto(url, wait_until='domcontentloaded', timeout=10000)
+            if respuesta is None or not respuesta.ok:
+                raise RuntimeError('Google Maps no devolvió el mapa.')
+            pagina.wait_for_function("""() => {
+                const superficies = document.querySelectorAll('canvas, img');
+                return Array.from(superficies).some(elemento => {
+                    const rect = elemento.getBoundingClientRect();
+                    if (!elemento.checkVisibility() || !rect.width || !rect.height) return false;
+                    if (elemento.tagName === 'CANVAS') {
+                        return rect.width >= 300 && rect.height >= 200;
+                    }
+                    return elemento.complete && elemento.naturalWidth >= 128 &&
+                           /\\/(?:maps\\/)?(?:vt|kh)(?:[/?]|$)/.test(elemento.src);
+                });
+            }""", timeout=10000)
+            pagina.wait_for_load_state('networkidle', timeout=7000)
+            return preparar_mapa(pagina.screenshot(timeout=5000))
+        finally:
+            navegador.close()
 
 
 def mapa_para_pdf(ubicacion, identidad):
     st.markdown('#### MAPAS')
     captura = st.file_uploader('Subir captura del mapa', type=['png', 'jpg', 'jpeg'],
                               key=f'mapa_{identidad}')
-    st.caption('Opcional · PNG o JPG, máximo 10 MB. La captura reemplaza la imagen automática en el PDF.')
     if captura is not None:
         try:
             mapa = preparar_mapa(captura.getvalue())
@@ -62,12 +64,20 @@ def mapa_para_pdf(ubicacion, identidad):
             st.error(str(exc))
             return None, False
     elif ubicacion is not None:
-        try:
-            mapa = imagen_mapa(*ubicacion)
-        except (OSError, ValueError):
-            st.warning('No se pudo cargar la imagen automática. Puedes adjuntar una captura para incluirla en el PDF.')
-            return None, True
+        url = url_mapa(ubicacion)
+        st.components.v1.iframe(url, height=350, scrolling=False)
+        clave = f'captura_google_{identidad}'
+        if st.button('Capturar Google Maps para el PDF', key=f'boton_{clave}'):
+            from playwright.sync_api import Error as ErrorPlaywright
+
+            with st.spinner('Capturando Google Maps…'):
+                try:
+                    st.session_state[clave] = capturar_mapa(url)
+                except (ErrorPlaywright, OSError, RuntimeError, ValueError):
+                    st.warning('No se pudo capturar Google Maps. Puedes volver a intentar o adjuntar una captura.')
+        mapa = st.session_state.get(clave)
     else:
-        return None, True
-    st.image(mapa, caption='Esta imagen se incluirá en el PDF', use_container_width=True)
+        mapa = None
+    if mapa is not None:
+        st.image(mapa, caption='Esta imagen se incluirá en el PDF', use_container_width=True)
     return mapa, True

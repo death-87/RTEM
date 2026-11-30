@@ -274,6 +274,8 @@ if (registro_seleccionado is not None) or (len(df_filtrado) == 1):
 
         identidad = sha256((str(registro.name) + registro.to_json()).encode()).hexdigest()[:16]
         ubicacion = (float(lat), float(lon)) if lat is not None and lon is not None else None
+        if ubicacion is not None and not (-90 <= ubicacion[0] <= 90 and -180 <= ubicacion[1] <= 180):
+            ubicacion = None
         mapa, mapa_valido = mapa_para_pdf(ubicacion, identidad)
         if mapa_valido:
             pdf_bytes = generar_pdf_orden(val_orden, val_aviso, valor_status, datos_mostrar,
@@ -297,22 +299,9 @@ if (registro_seleccionado is not None) or (len(df_filtrado) == 1):
 
         st.markdown("---")
 
-        if lat and lon:
+        if ubicacion is not None:
             st.link_button(
                 label="🗺️ Abrir en Google Maps (Pantalla completa)", 
                 url=url_maps, 
                 use_container_width=True
             )
-            mapa_html = f"""
-            <iframe 
-                width="100%" 
-                height="350" 
-                frameborder="0" 
-                scrolling="no" 
-                marginheight="0" 
-                marginwidth="0" 
-                src="https://maps.google.com/maps?q={lat},{lon}&hl=es&z=16&output=embed"
-                style="border-radius: 8px; border: 1px solid #ddd; margin-top: 10px; box-shadow: 2px 2px 5px rgba(0,0,0,0.1);">
-            </iframe>
-            """
-            st.markdown(mapa_html, unsafe_allow_html=True)
