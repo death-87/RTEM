@@ -30,11 +30,24 @@ def solicitar_mapa(ubicacion, clave):
         return preparar_mapa(respuesta.read(10 * 1024 * 1024 + 1))
 
 
+def explicar_error_mapa(exc):
+    if isinstance(exc, HTTPError):
+        if exc.code in (401, 403):
+            return f'Google rechazó la clave (HTTP {exc.code}). Revisa la facturación, Maps Static API y las restricciones de la clave.'
+        if exc.code == 429:
+            return 'Google indicó que se alcanzó una cuota de Maps Static API (HTTP 429).'
+        return f'Google no pudo entregar el mapa (HTTP {exc.code}).'
+    if isinstance(exc, OSError):
+        return 'Streamlit no pudo conectarse a Google Maps o la solicitud tardó demasiado.'
+    return 'Google no devolvió una imagen de mapa utilizable.'
+
+
 def exportar(registros, claves, actualizado, formato, generar_pdf, progreso, clave=''):
     archivo = BytesIO()
     conteo = Counter()
     mapas_solicitados = {}
     servicio_disponible = bool(clave)
+    aviso_google = None
     es_zip = formato == 'ZIP de fichas'
     escritor = ZipFile(archivo, 'w') if es_zip else PdfWriter()
     try:
@@ -44,12 +57,11 @@ def exportar(registros, claves, actualizado, formato, generar_pdf, progreso, cla
                     mapas_solicitados[ubicacion] = None
                     try:
                         mapas_solicitados[ubicacion] = solicitar_mapa(ubicacion, clave)
-                    except HTTPError as exc:
-                        LOG.warning('Maps Static API devolvió HTTP %s', exc.code)
-                        if exc.code in (400, 401, 403, 429):
-                            servicio_disponible = False
                     except (OSError, ValueError) as exc:
-                        LOG.warning('No se pudo obtener un mapa: %s', type(exc).__name__)
+                        aviso_google = explicar_error_mapa(exc)
+                        LOG.warning('%s', aviso_google)
+                        if isinstance(exc, HTTPError) and exc.code in (400, 401, 403, 429):
+                            servicio_disponible = False
                 mapa = mapas_solicitados.get(ubicacion)
             conteo['con_mapa' if mapa else 'sin_mapa'] += 1
             pdf = generar_pdf(registro, claves, actualizado, mapa=mapa)
@@ -76,4 +88,4 @@ def exportar(registros, claves, actualizado, formato, generar_pdf, progreso, cla
             escritor.write(archivo)
     finally:
         escritor.close()
-    return archivo.getvalue(), conteo
+    return archivo.getvalue(), conteo, aviso_google

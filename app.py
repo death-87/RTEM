@@ -16,7 +16,7 @@ import plotly.express as px
 import streamlit as st
 from diseno import aplicar_diseno, panel, generar_pdf as pdf_profesional
 from mapas import mapa_para_pdf
-from exportacion import exportar
+from exportacion import explicar_error_mapa, exportar, solicitar_mapa
 
 BASE = Path(__file__).resolve().parent
 VACIO = "Sin información"
@@ -102,6 +102,24 @@ def ubicacion_registro(registro, claves):
     return coordenadas(registro[claves["geo"]]) if claves["geo"] else None
 
 
+def mapa_automatico(ubicacion, clave):
+    """Recupera el mapa una vez por ubicación y sesión, con reintento explícito."""
+    mapas = st.session_state.setdefault("mapas_automaticos_rtem", {})
+    if ubicacion not in mapas:
+        with st.spinner("Cargando imagen de Google Maps…"):
+            try:
+                mapas[ubicacion] = (solicitar_mapa(ubicacion, clave), None)
+            except (OSError, ValueError) as exc:
+                mapas[ubicacion] = (None, explicar_error_mapa(exc))
+    mapa, aviso = mapas[ubicacion]
+    if aviso:
+        st.warning(aviso)
+        if st.button("Reintentar mapa automático"):
+            del mapas[ubicacion]
+            st.rerun()
+    return mapa
+
+
 def exportacion_masiva(df, vista, claves, actualizado):
     with st.expander("Exportar informes"):
         alcance = st.radio("Reparaciones", ["Resultados filtrados", "Todas las reparaciones"], horizontal=True)
@@ -121,7 +139,7 @@ def exportacion_masiva(df, vista, claves, actualizado):
                          for _, fila in datos.iterrows()]
             barra = st.progress(0, text="Preparando informes…")
             try:
-                contenido, conteo = exportar(
+                contenido, conteo, aviso_google = exportar(
                     registros, claves, actualizado, formato, generar_pdf,
                     lambda numero: barra.progress(numero / len(registros), text=f"Fichas preparadas: {numero} de {len(registros)}"),
                     clave=clave if automatico else "",
@@ -130,12 +148,14 @@ def exportacion_masiva(df, vista, claves, actualizado):
                 LOG.exception("Error al preparar la exportación de RTEM")
                 st.error("No se pudo preparar la exportación.")
             else:
-                st.session_state["exportacion_rtem"] = (huella, contenido, conteo)
+                st.session_state["exportacion_rtem"] = (huella, contenido, conteo, aviso_google)
             finally:
                 barra.empty()
         preparado = st.session_state.get("exportacion_rtem")
         if preparado and preparado[0] == huella:
-            _, contenido, conteo = preparado
+            _, contenido, conteo, aviso_google = preparado
+            if aviso_google:
+                st.warning(aviso_google)
             st.caption(f'Fichas con mapa: {conteo["con_mapa"]} · Sin mapa: {conteo["sin_mapa"]}')
             if formato == "ZIP de fichas":
                 st.download_button("Descargar ZIP", contenido, "RTEM_fichas.zip", "application/zip", on_click="ignore")
@@ -242,6 +262,11 @@ def main():
         identidad = identidad_registro(registro)
         ubicacion = ubicacion_registro(registro, claves)
         mapa, mapa_valido = mapa_para_pdf(ubicacion, identidad)
+        clave = os.getenv("RTEM_GOOGLE_MAPS_API_KEY", "").strip()
+        if mapa_valido and mapa is None and ubicacion is not None and clave:
+            mapa = mapa_automatico(ubicacion, clave)
+            if mapa is not None:
+                st.image(mapa, caption="Google Maps · Esta imagen se incluirá en el PDF", use_container_width=True)
         if mapa is not None:
             capturas = st.session_state.setdefault("capturas_masivas_rtem", {})
             if capturas.get(identidad) != mapa:
