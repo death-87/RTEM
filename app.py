@@ -44,13 +44,12 @@ def columna(df, *nombres):
 
 
 def coordenadas(valor):
-    """Acepta grados decimales: lat, lon; lat; lon; o dos números con espacios."""
-    texto = str(valor).strip().strip("()[]").strip()
-    decimal = r"[+-]?\d+(?:\.\d+)?"
-    coma_decimal = r"[+-]?\d+(?:[.,]\d+)?"
-    patron = (rf"({coma_decimal})\s*;\s*({coma_decimal})" if ";" in texto
-              else rf"({decimal})(?:\s*,\s*|\s+)({decimal})")
-    match = re.fullmatch(patron, texto)
+    """Lee un par decimal, con coma o punto decimal y grados opcionales."""
+    texto = str(valor).strip().rstrip(".").strip("()[]").strip()
+    texto = re.sub(r"([+-])[ \t]+(?=\d)", r"\1", texto)
+    numero = r"[+-]?\d+(?:[.,]\d+)?"
+    par = rf"({numero})[ \t]*°?(?:\s*[,;]\s*|\s+)({numero})\s*°?"
+    match = re.fullmatch(par, texto)
     if not match:
         return None
     lat, lon = (float(n.replace(",", ".")) for n in match.groups())
@@ -92,6 +91,11 @@ def generar_pdf(registro, claves, actualizado, mapa=None):
 
 def identidad_registro(registro):
     return sha256((str(registro.name) + registro.to_json()).encode()).hexdigest()[:16]
+
+
+def columna_georreferencia(df):
+    return columna(df, "georreferencia", "georreferenciación", "coordenadas",
+                   "georreferenciación (lat, long)")
 
 
 def ubicacion_registro(registro, claves):
@@ -172,6 +176,8 @@ def exportacion_masiva(df, vista, claves, actualizado):
             if aviso_google:
                 st.warning(aviso_google)
             st.caption(f'Fichas con mapa: {conteo["con_mapa"]} · Sin mapa: {conteo["sin_mapa"]}')
+            if conteo["sin_coordenadas"]:
+                st.caption(f'Fichas sin mapa por coordenadas ausentes o sin un punto único: {conteo["sin_coordenadas"]}.')
             if formato == "ZIP de fichas":
                 st.download_button("Descargar ZIP", contenido, "RTEM_fichas.zip", "application/zip", on_click="ignore")
             else:
@@ -198,7 +204,7 @@ def main():
               "orden": columna(df, "orden", "numero de orden", "n° orden"),
               "aviso": columna(df, "aviso", "numero de aviso"),
               "emplazamiento": columna(df, "emplazamiento"),
-              "geo": columna(df, "georreferencia", "georreferenciación", "coordenadas"),
+              "geo": columna_georreferencia(df),
               "lat": columna(df, "lat", "latitud"), "lon": columna(df, "lon", "lng", "longitud")}
     faltantes = [k for k in ("estado", "orden", "aviso", "area") if claves[k] is None]
     if faltantes:

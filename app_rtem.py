@@ -1,5 +1,4 @@
 import os
-import re
 import unicodedata
 import urllib.parse
 import pandas as pd
@@ -8,7 +7,8 @@ import plotly.express as px
 from pathlib import Path
 from datetime import date
 from diseno import generar_ficha_pdf
-from app import columna, exportacion_masiva, identidad_registro, mapa_de_ficha, ubicacion_registro
+from app import (columna, columna_georreferencia, exportacion_masiva,
+                 identidad_registro, mapa_de_ficha, ubicacion_registro)
 
 st.set_page_config(page_title="Control y Consulta RTEM", layout="wide")
 
@@ -50,16 +50,6 @@ def generar_link_gdrive(termino_busqueda):
     busqueda_encoded = urllib.parse.quote(str(termino_busqueda))
     return f"https://drive.google.com/drive/u/0/search?q={busqueda_encoded}"
 
-def extraer_coordenadas(coordenadas):
-    if pd.isna(coordenadas) or str(coordenadas).strip() in ['Sin información', 'nan']:
-        return None, None
-    numeros = re.findall(r'-?\d+[\.,]\d+', str(coordenadas))
-    if len(numeros) >= 2:
-        lat = numeros[0].replace(',', '.')
-        lon = numeros[1].replace(',', '.')
-        return lat, lon
-    return None, None
-
 def generar_pdf_orden(val_orden, val_aviso, valor_status, datos_mostrar, color_hex, titulo_rtem, mapa=None):
     palabras_excluidas = ("unnamed", "indicador abc", "estatus", "status",
                          "cantidad", "perfil catalogo", "perfil")
@@ -94,7 +84,6 @@ col_area = next((c for c in df.columns if 'ÁREA' in c.upper() or 'AREA' in c.up
 col_emplazamiento = next((c for c in df.columns if 'EMPLAZAMIENTO' in c.upper()), None)
 col_orden = next((c for c in df.columns if 'ORDEN' in c.upper()), None)
 col_aviso = next((c for c in df.columns if 'AVISO' in c.upper()), None)
-col_geo = next((c for c in df.columns if 'GEORREFERENCIA' in c.upper() or 'LAT' in c.upper()), None)
 
 if "ESTATUS" in df.columns:
     col_status = "ESTATUS"
@@ -158,7 +147,7 @@ claves_informe = {
     "aviso": col_aviso,
     "estado": col_status,
     "area": col_area,
-    "geo": columna(df, "georreferencia", "georreferenciación", "coordenadas") or col_geo,
+    "geo": columna_georreferencia(df),
     "lat": columna(df, "lat", "latitud"),
     "lon": columna(df, "lon", "lng", "longitud"),
 }
@@ -273,13 +262,6 @@ if (registro_seleccionado is not None) or (len(df_filtrado) == 1):
             st.write("") 
         
         ubicacion = ubicacion_registro(registro, claves_informe)
-        if ubicacion is None and col_geo:
-            lat, lon = extraer_coordenadas(registro[col_geo])
-            if lat is not None and lon is not None:
-                lat, lon = float(lat), float(lon)
-                if -90 <= lat <= 90 and -180 <= lon <= 180:
-                    ubicacion = (lat, lon)
-
         nombre_area = ""
         if col_area and registro[col_area] != 'Sin información':
             nombre_area = str(registro[col_area]).strip()

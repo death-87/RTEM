@@ -64,6 +64,8 @@ def exportar(registros, claves, actualizado, formato, generar_pdf, progreso, cla
                             servicio_disponible = False
                 mapa = mapas_solicitados.get(ubicacion)
             conteo['con_mapa' if mapa else 'sin_mapa'] += 1
+            if not mapa and ubicacion is None:
+                conteo['sin_coordenadas'] += 1
             pdf = generar_pdf(registro, claves, actualizado, mapa=mapa)
             if es_zip:
                 orden = registro.get(claves['orden'], '') or 'sin_orden'
