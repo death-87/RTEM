@@ -6,20 +6,12 @@ import streamlit as st
 import plotly.express as px
 from pathlib import Path
 from datetime import date
-from diseno import generar_ficha_pdf
+from diseno import encabezado_rtem, generar_ficha_pdf
 from app import (columna, columna_georreferencia, exportacion_masiva,
                  identidad_registro, mapa_de_ficha, ubicacion_registro)
 
-st.set_page_config(page_title="Control y Consulta RTEM", layout="wide")
-
-# -----------------------------------------------------------------------------
-# CABECERA VISUAL: FRANJA Y TÍTULO
-# -----------------------------------------------------------------------------
-if os.path.exists("franja.jpg"):
-    st.image("franja.jpg", use_container_width=True)
-
-st.title("🔎 Sistema de Consulta e Inspecciones RTEM")
-st.markdown("---")
+st.set_page_config(page_title="Reparaciones Temporales", layout="wide")
+encabezado_rtem(st)
 
 # -----------------------------------------------------------------------------
 # CONFIGURACIÓN DE GOOGLE SHEETS Y GOOGLE DRIVE
@@ -151,13 +143,14 @@ claves_informe = {
     "lat": columna(df, "lat", "latitud"),
     "lon": columna(df, "lon", "lng", "longitud"),
 }
-exportacion_masiva(df, df_filtrado, claves_informe, date.today().isoformat())
-
-
-pestana_tabla, pestana_stats = st.tabs(["📊 Vista General de Datos", "📈 Panel de Estadísticas y Gráficos"])
+pestana_stats, pestana_tabla, pestana_exportacion = st.tabs(
+    ["Resumen", "Consulta de órdenes", "Exportar"]
+)
+with pestana_exportacion:
+    exportacion_masiva(df, df_filtrado, claves_informe, date.today().isoformat())
 
 with pestana_tabla:
-    st.caption("💡 Haz clic en cualquier fila de la tabla para abrir inmediatamente su Ficha Técnica detallada.")
+    st.caption("Selecciona una fila para abrir su ficha técnica.")
     palabras_a_ocultar = ['emplazamiento', 'equipo', 'indicador abc', 'prioridad', 'fecha de entrada', 'ubicac.tecnica', 'ubicac tecnica', 'fe.fin extrema']
     
     columnas_visibles = []
@@ -183,7 +176,7 @@ with pestana_tabla:
             registro_seleccionado = df_filtrado.iloc[indice_fila]
 
 with pestana_stats:
-    st.subheader("📊 Análisis Gráfico Dinámico")
+    st.subheader("Panorama operativo")
     st.markdown("Estos gráficos reflejan la información en tiempo real según los filtros aplicados en el panel izquierdo.")
     
     if len(df_filtrado) == 0:
@@ -212,89 +205,89 @@ with pestana_stats:
             else:
                 st.info("No se encontró la columna de Área para graficar.")
 
-if (registro_seleccionado is not None) or (len(df_filtrado) == 1):
-    registro = registro_seleccionado if registro_seleccionado is not None else df_filtrado.iloc[0]
-    
-    st.markdown("---")
-    st.markdown("---")
-    
-    col_detalles, col_enlaces = st.columns([2, 1])
+with pestana_tabla:
+    if (registro_seleccionado is not None) or (len(df_filtrado) == 1):
+        registro = registro_seleccionado if registro_seleccionado is not None else df_filtrado.iloc[0]
 
-    with col_detalles:
-        titulo_ficha = f"Orden: {registro[col_orden]}" if col_orden and registro[col_orden] != 'Sin información' else "Detalle del Registro"
-        st.subheader(f"📋 Ficha Técnica - {titulo_ficha}")
-        datos_mostrar = {k: v for k, v in registro.items() if "Unnamed" not in str(k) and k != col_status}
-        df_ficha = pd.DataFrame(list(datos_mostrar.items()), columns=['Campo', 'Valor'])
-        st.table(df_ficha)
+        st.divider()
 
-    with col_enlaces:
-        color_principal = "#005ce6"
-        valor_status = "SIN INFORMACIÓN"
-        if col_status and registro[col_status] != 'Sin información':
-            valor_status = registro[col_status].strip().upper()
-            color_principal = MAPA_COLORES_ESTATUS.get(valor_status, "#005ce6")
-            
-        st.markdown(f"""
-        <div style="background: transparent; padding: 12px; border-radius: 8px; text-align: center; border: 2px solid {color_principal}; margin-bottom: 20px;">
-            <p style="margin: 0; font-size: 12px; color: #666; font-weight: bold; text-transform: uppercase;">Estatus de la Reparación</p>
-            <h3 style="margin: 4px 0 0 0; font-size: 22px; color: {color_principal}; line-height: 1.1;">{valor_status}</h3>
-        </div>
-        """, unsafe_allow_html=True)
-            
-        st.subheader("📁 Accesos Rápidos y Evidencia")
-        
-        termino_busqueda = ""
-        val_orden = registro[col_orden] if col_orden else "Sin información"
-        val_aviso = registro[col_aviso] if col_aviso else "Sin información"
-        
-        if col_orden and registro[col_orden] != 'Sin información':
-            termino_busqueda = registro[col_orden]
-        elif col_aviso and registro[col_aviso] != 'Sin información':
-            termino_busqueda = registro[col_aviso]
-            
-        if termino_busqueda:
-            url_gdrive = generar_link_gdrive(termino_busqueda)
-            st.link_button(
-                label=f"📂 Buscar OT '{termino_busqueda}' en Google Drive", 
-                url=url_gdrive, 
-                use_container_width=True
-            )
-            st.write("") 
-        
-        ubicacion = ubicacion_registro(registro, claves_informe)
-        nombre_area = ""
-        if col_area and registro[col_area] != 'Sin información':
-            nombre_area = str(registro[col_area]).strip()
-        titulo_rtem = f"RTEM {nombre_area}" if nombre_area else "RTEM"
+        col_detalles, col_enlaces = st.columns([2, 1])
 
-        mapa, mapa_valido = mapa_de_ficha(ubicacion, identidad_registro(registro))
-        if mapa_valido:
-            pdf_bytes = generar_pdf_orden(val_orden, val_aviso, valor_status, datos_mostrar,
-                                         color_principal, titulo_rtem, mapa=mapa)
-            st.download_button(
-                label="📄 Descargar Ficha en PDF para Terreno",
-                data=pdf_bytes,
-                file_name=f"Ficha_OT_{val_orden}.pdf",
-                mime="application/pdf",
-                use_container_width=True
-            )
-        else:
-            st.info('Reemplaza o elimina la imagen inválida para descargar la ficha.')
-        st.write("")
+        with col_detalles:
+            titulo_ficha = f"Orden: {registro[col_orden]}" if col_orden and registro[col_orden] != 'Sin información' else "Detalle del Registro"
+            st.subheader(f"📋 Ficha Técnica - {titulo_ficha}")
+            datos_mostrar = {k: v for k, v in registro.items() if "Unnamed" not in str(k) and k != col_status}
+            df_ficha = pd.DataFrame(list(datos_mostrar.items()), columns=['Campo', 'Valor'])
+            st.table(df_ficha)
 
-        st.markdown("🖼️ **Vista previa de Inspección**")
-        foto_subida = st.file_uploader("Sube o arrastra la imagen de esta orden:", type=["png", "jpg", "jpeg"], key="visor_foto")
-        
-        if foto_subida is not None:
-            st.image(foto_subida, caption=f"Evidencia - OT {termino_busqueda}", use_container_width=True)
+        with col_enlaces:
+            color_principal = "#005ce6"
+            valor_status = "SIN INFORMACIÓN"
+            if col_status and registro[col_status] != 'Sin información':
+                valor_status = registro[col_status].strip().upper()
+                color_principal = MAPA_COLORES_ESTATUS.get(valor_status, "#005ce6")
 
-        st.markdown("---")
+            st.markdown(f"""
+            <div style="background: transparent; padding: 12px; border-radius: 8px; text-align: center; border: 2px solid {color_principal}; margin-bottom: 20px;">
+                <p style="margin: 0; font-size: 12px; color: #666; font-weight: bold; text-transform: uppercase;">Estatus de la Reparación</p>
+                <h3 style="margin: 4px 0 0 0; font-size: 22px; color: {color_principal}; line-height: 1.1;">{valor_status}</h3>
+            </div>
+            """, unsafe_allow_html=True)
 
-        if ubicacion is not None:
-            lat, lon = ubicacion
-            url_maps = f"https://www.google.com/maps/search/?api=1&query={lat},{lon}"
-            st.link_button(
-                label="🗺️ Abrir en Google Maps (Pantalla completa)", 
-                url=url_maps, 
-                use_container_width=True
-            )
+            st.subheader("📁 Accesos Rápidos y Evidencia")
+
+            termino_busqueda = ""
+            val_orden = registro[col_orden] if col_orden else "Sin información"
+            val_aviso = registro[col_aviso] if col_aviso else "Sin información"
+
+            if col_orden and registro[col_orden] != 'Sin información':
+                termino_busqueda = registro[col_orden]
+            elif col_aviso and registro[col_aviso] != 'Sin información':
+                termino_busqueda = registro[col_aviso]
+
+            if termino_busqueda:
+                url_gdrive = generar_link_gdrive(termino_busqueda)
+                st.link_button(
+                    label=f"📂 Buscar OT '{termino_busqueda}' en Google Drive",
+                    url=url_gdrive,
+                    use_container_width=True
+                )
+                st.write("")
+
+            ubicacion = ubicacion_registro(registro, claves_informe)
+            nombre_area = ""
+            if col_area and registro[col_area] != 'Sin información':
+                nombre_area = str(registro[col_area]).strip()
+            titulo_rtem = f"RTEM {nombre_area}" if nombre_area else "RTEM"
+
+            mapa, mapa_valido = mapa_de_ficha(ubicacion, identidad_registro(registro))
+            if mapa_valido:
+                pdf_bytes = generar_pdf_orden(val_orden, val_aviso, valor_status, datos_mostrar,
+                                             color_principal, titulo_rtem, mapa=mapa)
+                st.download_button(
+                    label="📄 Descargar Ficha en PDF para Terreno",
+                    data=pdf_bytes,
+                    file_name=f"Ficha_OT_{val_orden}.pdf",
+                    mime="application/pdf",
+                    use_container_width=True
+                )
+            else:
+                st.info('Reemplaza o elimina la imagen inválida para descargar la ficha.')
+            st.write("")
+
+            st.markdown("🖼️ **Vista previa de Inspección**")
+            foto_subida = st.file_uploader("Sube o arrastra la imagen de esta orden:", type=["png", "jpg", "jpeg"], key="visor_foto")
+
+            if foto_subida is not None:
+                st.image(foto_subida, caption=f"Evidencia - OT {termino_busqueda}", use_container_width=True)
+
+            st.markdown("---")
+
+            if ubicacion is not None:
+                lat, lon = ubicacion
+                url_maps = f"https://www.google.com/maps/search/?api=1&query={lat},{lon}"
+                st.link_button(
+                    label="🗺️ Abrir en Google Maps (Pantalla completa)",
+                    url=url_maps,
+                    use_container_width=True
+                )

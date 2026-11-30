@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 import pandas as pd
 import plotly.express as px
 import streamlit as st
-from diseno import aplicar_diseno, panel, generar_pdf as pdf_profesional
+from diseno import encabezado_rtem, panel, generar_pdf as pdf_profesional
 from mapas import mapa_para_pdf
 from exportacion import explicar_error_mapa, exportar, solicitar_mapa
 
@@ -140,56 +140,53 @@ def mapa_de_ficha(ubicacion, identidad):
 
 
 def exportacion_masiva(df, vista, claves, actualizado):
-    with st.expander("Exportar informes"):
-        alcance = st.radio("Reparaciones", ["Resultados filtrados", "Todas las reparaciones"], horizontal=True)
-        formato = st.radio("Formato", ["PDF consolidado", "ZIP de fichas"], horizontal=True)
-        datos = vista if alcance == "Resultados filtrados" else df
-        clave = os.getenv("RTEM_GOOGLE_MAPS_API_KEY", "").strip()
-        automatico = st.checkbox("Generar los mapas faltantes con Google Maps", value=bool(clave), disabled=not clave)
-        if not clave:
-            st.caption("Configura RTEM_GOOGLE_MAPS_API_KEY en los secretos de Streamlit para generar mapas automáticamente. Se pueden reutilizar las capturas de esta sesión.")
-        if automatico:
-            st.caption(f"Esta exportación puede hacer hasta {len(datos)} solicitudes a Google Maps. Cada solicitud cuenta para el cupo mensual.")
-        huella = (alcance, formato, automatico, actualizado, sha256(datos.to_json(orient="split").encode()).hexdigest())
-        if st.button("Preparar informes", disabled=datos.empty):
-            st.session_state.pop("exportacion_rtem", None)
-            capturas = st.session_state.get("capturas_masivas_rtem", {})
-            registros = [(fila, ubicacion_registro(fila, claves), capturas.get(identidad_registro(fila)))
-                         for _, fila in datos.iterrows()]
-            barra = st.progress(0, text="Preparando informes…")
-            try:
-                contenido, conteo, aviso_google = exportar(
-                    registros, claves, actualizado, formato, generar_pdf,
-                    lambda numero: barra.progress(numero / len(registros), text=f"Fichas preparadas: {numero} de {len(registros)}"),
-                    clave=clave if automatico else "",
-                )
-            except Exception:
-                LOG.exception("Error al preparar la exportación de RTEM")
-                st.error("No se pudo preparar la exportación.")
-            else:
-                st.session_state["exportacion_rtem"] = (huella, contenido, conteo, aviso_google)
-            finally:
-                barra.empty()
-        preparado = st.session_state.get("exportacion_rtem")
-        if preparado and preparado[0] == huella:
-            _, contenido, conteo, aviso_google = preparado
-            if aviso_google:
-                st.warning(aviso_google)
-            st.caption(f'Fichas con mapa: {conteo["con_mapa"]} · Sin mapa: {conteo["sin_mapa"]}')
-            if conteo["sin_coordenadas"]:
-                st.caption(f'Fichas sin mapa por coordenadas ausentes o sin un punto único: {conteo["sin_coordenadas"]}.')
-            if formato == "ZIP de fichas":
-                st.download_button("Descargar ZIP", contenido, "RTEM_fichas.zip", "application/zip", on_click="ignore")
-            else:
-                st.download_button("Descargar PDF consolidado", contenido, "RTEM_consolidado.pdf", "application/pdf", on_click="ignore")
+    st.subheader("Exportar informes")
+    alcance = st.radio("Reparaciones", ["Resultados filtrados", "Todas las reparaciones"], horizontal=True)
+    formato = st.radio("Formato", ["PDF consolidado", "ZIP de fichas"], horizontal=True)
+    datos = vista if alcance == "Resultados filtrados" else df
+    clave = os.getenv("RTEM_GOOGLE_MAPS_API_KEY", "").strip()
+    automatico = st.checkbox("Generar los mapas faltantes con Google Maps", value=bool(clave), disabled=not clave)
+    if not clave:
+        st.caption("Configura RTEM_GOOGLE_MAPS_API_KEY en los secretos de Streamlit para generar mapas automáticamente. Se pueden reutilizar las capturas de esta sesión.")
+    if automatico:
+        st.caption(f"Esta exportación puede hacer hasta {len(datos)} solicitudes a Google Maps. Cada solicitud cuenta para el cupo mensual.")
+    huella = (alcance, formato, automatico, actualizado, sha256(datos.to_json(orient="split").encode()).hexdigest())
+    if st.button("Preparar informes", type="primary", disabled=datos.empty):
+        st.session_state.pop("exportacion_rtem", None)
+        capturas = st.session_state.get("capturas_masivas_rtem", {})
+        registros = [(fila, ubicacion_registro(fila, claves), capturas.get(identidad_registro(fila)))
+                     for _, fila in datos.iterrows()]
+        barra = st.progress(0, text="Preparando informes…")
+        try:
+            contenido, conteo, aviso_google = exportar(
+                registros, claves, actualizado, formato, generar_pdf,
+                lambda numero: barra.progress(numero / len(registros), text=f"Fichas preparadas: {numero} de {len(registros)}"),
+                clave=clave if automatico else "",
+            )
+        except Exception:
+            LOG.exception("Error al preparar la exportación de RTEM")
+            st.error("No se pudo preparar la exportación.")
+        else:
+            st.session_state["exportacion_rtem"] = (huella, contenido, conteo, aviso_google)
+        finally:
+            barra.empty()
+    preparado = st.session_state.get("exportacion_rtem")
+    if preparado and preparado[0] == huella:
+        _, contenido, conteo, aviso_google = preparado
+        if aviso_google:
+            st.warning(aviso_google)
+        st.caption(f'Fichas con mapa: {conteo["con_mapa"]} · Sin mapa: {conteo["sin_mapa"]}')
+        if conteo["sin_coordenadas"]:
+            st.caption(f'Fichas sin mapa por coordenadas ausentes o sin un punto único: {conteo["sin_coordenadas"]}.')
+        if formato == "ZIP de fichas":
+            st.download_button("Descargar ZIP", contenido, "RTEM_fichas.zip", "application/zip", on_click="ignore")
+        else:
+            st.download_button("Descargar PDF consolidado", contenido, "RTEM_consolidado.pdf", "application/pdf", on_click="ignore")
 
 
 def main():
-    st.set_page_config(page_title="Control y Consulta RTEM", page_icon="🔎", layout="wide")
-    franja = recurso("franja.jpg")
-    if franja:
-        st.image(str(franja), use_container_width=True)
-    aplicar_diseno(st)
+    st.set_page_config(page_title="Reparaciones Temporales", layout="wide")
+    encabezado_rtem(st)
     if st.sidebar.button("Actualizar datos", use_container_width=True):
         cargar.clear()
     try:
@@ -242,11 +239,18 @@ def main():
     a.metric("Registros encontrados", len(vista))
     b.metric("Total de registros", len(df))
     c.metric("Áreas en resultados", vista[claves["area"]].replace(VACIO, pd.NA).nunique() if claves["area"] else "—")
-    exportacion_masiva(df, vista, claves, actualizado)
+    estadisticas, tabla, informes = st.tabs(["Resumen", "Consulta de órdenes", "Exportar"])
+    with informes:
+        exportacion_masiva(df, vista, claves, actualizado)
+    with estadisticas:
+        if vista.empty:
+            st.info("No hay resultados. Modifica o limpia los filtros.")
+        else:
+            panel(st, px, pd, vista, claves, COLORES)
     if vista.empty:
-        st.info("No hay resultados. Modifica o limpia los filtros.")
+        with tabla:
+            st.info("No hay órdenes que coincidan con los filtros.")
         return
-    estadisticas, tabla = st.tabs(["📊 Panorama operativo", "📋 Consulta de reparaciones"])
     registro = None
     with tabla:
         st.caption("Selecciona una fila para abrir su ficha técnica.")
@@ -259,52 +263,50 @@ def main():
             registro = vista.iloc[filas[0]]
         elif len(vista) == 1:
             registro = vista.iloc[0]
-    with estadisticas:
-        panel(st, px, pd, vista, claves, COLORES)
-    if registro is None:
-        return
-    st.divider()
-    detalles, acciones = st.columns([2, 1])
-    orden = registro.get(claves["orden"], VACIO)
-    aviso = registro.get(claves["aviso"], VACIO)
-    with detalles:
-        st.subheader(f"Ficha técnica · Orden {orden}")
-        st.table(pd.DataFrame({"Campo": registro.index, "Valor": registro.values}))
-    with acciones:
-        estado = registro.get(claves["estado"], VACIO)
-        color = COLORES.get(normalizar(estado).upper(), "#005ce6")
-        st.markdown(f'<div style="border:2px solid {color};padding:16px;border-radius:10px"><b>Estatus</b><br>{escape(estado)}</div>', unsafe_allow_html=True)
-        st.write("")
-        st.link_button("Abrir carpeta de evidencias", DRIVE, use_container_width=True)
-        termino = orden if orden != VACIO else aviso
-        if termino != VACIO:
-            st.link_button(f"Buscar {termino} en Drive", "https://drive.google.com/drive/u/0/search?" + urlencode({"q": termino}), use_container_width=True)
-            st.caption("La búsqueda abarca todo tu Drive; el botón anterior abre la carpeta configurada.")
-        identidad = identidad_registro(registro)
-        ubicacion = ubicacion_registro(registro, claves)
-        mapa, mapa_valido = mapa_de_ficha(ubicacion, identidad)
-        try:
-            contenido = generar_pdf(registro, claves, actualizado, mapa=mapa) if mapa_valido else None
-        except Exception:
-            LOG.exception("Error al generar PDF")
-            st.error("No se pudo generar el PDF. El resto de la ficha sigue disponible.")
-        else:
-            nombre = re.sub(r"[^\w-]+", "_", str(orden))[:80]
-            if contenido is not None:
-                st.caption(f'Contenido del PDF: mapa {"incluido (puede aparecer en la página siguiente)" if mapa else "no adjuntado"}.')
-                version_pdf = sha256(contenido).hexdigest()[:12]
-                st.download_button("📄 Descargar ficha PDF", contenido, file_name=f"Ficha_OT_{nombre}_{version_pdf}.pdf", mime="application/pdf", key=f'pdf_{identidad}_{version_pdf}', use_container_width=True)
+        if registro is None:
+            return
+        st.divider()
+        detalles, acciones = st.columns([2, 1])
+        orden = registro.get(claves["orden"], VACIO)
+        aviso = registro.get(claves["aviso"], VACIO)
+        with detalles:
+            st.subheader(f"Ficha técnica · Orden {orden}")
+            st.table(pd.DataFrame({"Campo": registro.index, "Valor": registro.values}))
+        with acciones:
+            estado = registro.get(claves["estado"], VACIO)
+            color = COLORES.get(normalizar(estado).upper(), "#005ce6")
+            st.markdown(f'<div style="border:2px solid {color};padding:16px;border-radius:10px"><b>Estatus</b><br>{escape(estado)}</div>', unsafe_allow_html=True)
+            st.write("")
+            st.link_button("Abrir carpeta de evidencias", DRIVE, use_container_width=True)
+            termino = orden if orden != VACIO else aviso
+            if termino != VACIO:
+                st.link_button(f"Buscar {termino} en Drive", "https://drive.google.com/drive/u/0/search?" + urlencode({"q": termino}), use_container_width=True)
+                st.caption("La búsqueda abarca todo tu Drive; el botón anterior abre la carpeta configurada.")
+            identidad = identidad_registro(registro)
+            ubicacion = ubicacion_registro(registro, claves)
+            mapa, mapa_valido = mapa_de_ficha(ubicacion, identidad)
+            try:
+                contenido = generar_pdf(registro, claves, actualizado, mapa=mapa) if mapa_valido else None
+            except Exception:
+                LOG.exception("Error al generar PDF")
+                st.error("No se pudo generar el PDF. El resto de la ficha sigue disponible.")
             else:
-                st.info('Reemplaza o elimina la imagen inválida para descargar la ficha.')
-        foto = st.file_uploader("Vista previa de evidencia", type=["png", "jpg", "jpeg"], key=f"foto_{identidad}")
-        st.caption("La imagen de evidencia es temporal: no se guarda en Drive ni se incluye en el PDF. Para incorporar el mapa usa el campo Subir captura del mapa.")
-        if foto:
-            st.image(foto, caption=f"Evidencia · {termino}", use_container_width=True)
-        if ubicacion is not None:
-            lat, lon = ubicacion
-            st.link_button("🗺️ Abrir en Google Maps", "https://www.google.com/maps/search/?" + urlencode({"api": 1, "query": f"{lat},{lon}"}), use_container_width=True)
-        elif claves["geo"] or (claves["lat"] and claves["lon"]):
-            st.caption("Este registro no tiene coordenadas decimales válidas.")
+                nombre = re.sub(r"[^\w-]+", "_", str(orden))[:80]
+                if contenido is not None:
+                    st.caption(f'Contenido del PDF: mapa {"incluido (puede aparecer en la página siguiente)" if mapa else "no adjuntado"}.')
+                    version_pdf = sha256(contenido).hexdigest()[:12]
+                    st.download_button("📄 Descargar ficha PDF", contenido, file_name=f"Ficha_OT_{nombre}_{version_pdf}.pdf", mime="application/pdf", key=f'pdf_{identidad}_{version_pdf}', use_container_width=True)
+                else:
+                    st.info('Reemplaza o elimina la imagen inválida para descargar la ficha.')
+            foto = st.file_uploader("Vista previa de evidencia", type=["png", "jpg", "jpeg"], key=f"foto_{identidad}")
+            st.caption("La imagen de evidencia es temporal: no se guarda en Drive ni se incluye en el PDF. Para incorporar el mapa usa el campo Subir captura del mapa.")
+            if foto:
+                st.image(foto, caption=f"Evidencia · {termino}", use_container_width=True)
+            if ubicacion is not None:
+                lat, lon = ubicacion
+                st.link_button("🗺️ Abrir en Google Maps", "https://www.google.com/maps/search/?" + urlencode({"api": 1, "query": f"{lat},{lon}"}), use_container_width=True)
+            elif claves["geo"] or (claves["lat"] and claves["lon"]):
+                st.caption("Este registro no tiene coordenadas decimales válidas.")
 
 
 if __name__ == "__main__":

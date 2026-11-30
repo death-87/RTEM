@@ -14,21 +14,10 @@ AZUL = '#142D4E'
 TURQUESA = '#087F8C'
 
 
-def aplicar_diseno(st):
-    st.markdown('''<style>
-    .stApp {background:var(--background-color);}
-    .block-container {max-width:1480px;padding-top:2rem;padding-bottom:3rem;}
-    h1,h2,h3 {letter-spacing:-.035em;}
-    [data-testid="stMetric"] {border:1px solid #9aaabc55;border-radius:14px;padding:18px;}
-    [data-testid="stMetricLabel"] {font-size:13px;}
-    [data-testid="stMetricValue"] {font-weight:700;}
-    [data-testid="stSidebar"] {border-right:1px solid #9aaabc44;}
-    .rtem-hero {background:linear-gradient(110deg,#142d4e,#17536b);padding:28px 32px;border-radius:18px;color:white;margin-bottom:24px;}
-    .rtem-hero p {color:#d7e7ed;margin:0;}
-    .rtem-hero h1 {color:white;font-size:32px;margin:4px 0 10px;}
-    .rtem-tag {text-transform:uppercase;letter-spacing:3px;font-size:11px;color:#9de5df;}
-    </style><div class="rtem-hero"><span class="rtem-tag">Operaciones · Control RTEM</span>
-    <h1>Reparaciones e inspecciones</h1><p>Visibilidad del estado de las reparaciones y fichas técnicas para terreno.</p></div>''', unsafe_allow_html=True)
+def encabezado_rtem(st):
+    st.markdown('[← JN Digital](https://jndigital.cl/)')
+    st.title('Reparaciones Temporales')
+    st.caption('Consulta de órdenes, ubicación y fichas técnicas para terreno.')
 
 
 def panel(st, px, pd, vista, claves, colores):
