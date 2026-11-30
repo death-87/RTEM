@@ -16,6 +16,7 @@ import plotly.express as px
 import streamlit as st
 from diseno import aplicar_diseno, panel, generar_pdf as pdf_profesional
 from mapas import mapa_para_pdf
+from exportacion import exportar
 
 BASE = Path(__file__).resolve().parent
 VACIO = "Sin información"
@@ -89,6 +90,59 @@ def generar_pdf(registro, claves, actualizado, mapa=None):
     return pdf_profesional(registro, claves, actualizado, COLORES, normalizar, BASE, mapa=mapa)
 
 
+def identidad_registro(registro):
+    return sha256((str(registro.name) + registro.to_json()).encode()).hexdigest()[:16]
+
+
+def ubicacion_registro(registro, claves):
+    if claves["lat"] and claves["lon"]:
+        ubicacion = coordenadas(f"{registro[claves['lat']]};{registro[claves['lon']]}")
+        if ubicacion is not None:
+            return ubicacion
+    return coordenadas(registro[claves["geo"]]) if claves["geo"] else None
+
+
+def exportacion_masiva(df, vista, claves, actualizado):
+    with st.expander("Exportar informes"):
+        alcance = st.radio("Reparaciones", ["Resultados filtrados", "Todas las reparaciones"], horizontal=True)
+        formato = st.radio("Formato", ["PDF consolidado", "ZIP de fichas"], horizontal=True)
+        datos = vista if alcance == "Resultados filtrados" else df
+        clave = os.getenv("RTEM_GOOGLE_MAPS_API_KEY", "").strip()
+        automatico = st.checkbox("Generar los mapas faltantes con Google Maps", value=bool(clave), disabled=not clave)
+        if not clave:
+            st.caption("Configura RTEM_GOOGLE_MAPS_API_KEY en los secretos de Streamlit para generar mapas automáticamente. Se pueden reutilizar las capturas de esta sesión.")
+        if automatico:
+            st.caption(f"Esta exportación puede hacer hasta {len(datos)} solicitudes a Google Maps. Cada solicitud cuenta para el cupo mensual.")
+        huella = (alcance, formato, automatico, actualizado, sha256(datos.to_json(orient="split").encode()).hexdigest())
+        if st.button("Preparar informes", disabled=datos.empty):
+            st.session_state.pop("exportacion_rtem", None)
+            capturas = st.session_state.get("capturas_masivas_rtem", {})
+            registros = [(fila, ubicacion_registro(fila, claves), capturas.get(identidad_registro(fila)))
+                         for _, fila in datos.iterrows()]
+            barra = st.progress(0, text="Preparando informes…")
+            try:
+                contenido, conteo = exportar(
+                    registros, claves, actualizado, formato, generar_pdf,
+                    lambda numero: barra.progress(numero / len(registros), text=f"Fichas preparadas: {numero} de {len(registros)}"),
+                    clave=clave if automatico else "",
+                )
+            except Exception:
+                LOG.exception("Error al preparar la exportación de RTEM")
+                st.error("No se pudo preparar la exportación.")
+            else:
+                st.session_state["exportacion_rtem"] = (huella, contenido, conteo)
+            finally:
+                barra.empty()
+        preparado = st.session_state.get("exportacion_rtem")
+        if preparado and preparado[0] == huella:
+            _, contenido, conteo = preparado
+            st.caption(f'Fichas con mapa: {conteo["con_mapa"]} · Sin mapa: {conteo["sin_mapa"]}')
+            if formato == "ZIP de fichas":
+                st.download_button("Descargar ZIP", contenido, "RTEM_fichas.zip", "application/zip", on_click="ignore")
+            else:
+                st.download_button("Descargar PDF consolidado", contenido, "RTEM_consolidado.pdf", "application/pdf", on_click="ignore")
+
+
 def main():
     st.set_page_config(page_title="Control y Consulta RTEM", page_icon="🔎", layout="wide")
     franja = recurso("franja.jpg")
@@ -147,6 +201,7 @@ def main():
     a.metric("Registros encontrados", len(vista))
     b.metric("Total de registros", len(df))
     c.metric("Áreas en resultados", vista[claves["area"]].replace(VACIO, pd.NA).nunique() if claves["area"] else "—")
+    exportacion_masiva(df, vista, claves, actualizado)
     if vista.empty:
         st.info("No hay resultados. Modifica o limpia los filtros.")
         return
@@ -184,13 +239,14 @@ def main():
         if termino != VACIO:
             st.link_button(f"Buscar {termino} en Drive", "https://drive.google.com/drive/u/0/search?" + urlencode({"q": termino}), use_container_width=True)
             st.caption("La búsqueda abarca todo tu Drive; el botón anterior abre la carpeta configurada.")
-        identidad = sha256((str(registro.name) + registro.to_json()).encode()).hexdigest()[:16]
-        ubicacion = None
-        if claves["lat"] and claves["lon"]:
-            ubicacion = coordenadas(f"{registro[claves['lat']]};{registro[claves['lon']]}")
-        if ubicacion is None and claves["geo"]:
-            ubicacion = coordenadas(registro[claves["geo"]])
+        identidad = identidad_registro(registro)
+        ubicacion = ubicacion_registro(registro, claves)
         mapa, mapa_valido = mapa_para_pdf(ubicacion, identidad)
+        if mapa is not None:
+            capturas = st.session_state.setdefault("capturas_masivas_rtem", {})
+            if capturas.get(identidad) != mapa:
+                capturas[identidad] = mapa
+                st.session_state.pop("exportacion_rtem", None)
         try:
             contenido = generar_pdf(registro, claves, actualizado, mapa=mapa) if mapa_valido else None
         except Exception:
