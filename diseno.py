@@ -225,7 +225,7 @@ def generar_ficha_pdf(orden, aviso, estado, detalle, color, base, *,
         captura.hAlign = 'CENTER'
         story.append(KeepTogether([
             p('2. UBICACIÓN DE LA REPARACIÓN', 'seccion'), captura, Spacer(1, 5),
-            p('Captura de mapa adjuntada manualmente para esta reparación.'),
+            p('Imagen de ubicación incluida en la ficha de esta reparación.'),
         ]))
     if terreno:
         numero = 3 if mapa is not None else 2

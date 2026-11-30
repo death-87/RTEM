@@ -6,7 +6,9 @@ import pandas as pd
 import streamlit as st
 import plotly.express as px
 from pathlib import Path
+from hashlib import sha256
 from diseno import generar_ficha_pdf
+from mapas import mapa_para_pdf
 
 st.set_page_config(page_title="Control y Consulta RTEM", layout="wide")
 
@@ -58,14 +60,14 @@ def extraer_coordenadas(coordenadas):
         return lat, lon
     return None, None
 
-def generar_pdf_orden(val_orden, val_aviso, valor_status, datos_mostrar, color_hex, titulo_rtem):
+def generar_pdf_orden(val_orden, val_aviso, valor_status, datos_mostrar, color_hex, titulo_rtem, mapa=None):
     palabras_excluidas = ("unnamed", "indicador abc", "estatus", "status",
                          "cantidad", "perfil catalogo", "perfil")
     detalle = [(campo, valor) for campo, valor in datos_mostrar.items()
                if not any(palabra in normalizar_texto(campo) for palabra in palabras_excluidas)]
     return generar_ficha_pdf(val_orden, val_aviso, valor_status, detalle, color_hex,
                              Path(__file__).resolve().parent,
-                             area=titulo_rtem.removeprefix("RTEM").strip())
+                             area=titulo_rtem.removeprefix("RTEM").strip(), mapa=mapa)
 
 # --- CARGA AUTOMÁTICA DESDE GOOGLE SHEETS (VÍA CSV SEGURO) ---
 nombre_hoja_encoded = urllib.parse.quote(NOMBRE_HOJA)
@@ -270,14 +272,21 @@ if (registro_seleccionado is not None) or (len(df_filtrado) == 1):
             nombre_area = str(registro[col_area]).strip()
         titulo_rtem = f"RTEM {nombre_area}" if nombre_area else "RTEM"
 
-        pdf_bytes = generar_pdf_orden(val_orden, val_aviso, valor_status, datos_mostrar, color_principal, titulo_rtem)
-        st.download_button(
-            label="📄 Descargar Ficha en PDF para Terreno",
-            data=pdf_bytes,
-            file_name=f"Ficha_OT_{val_orden}.pdf",
-            mime="application/pdf",
-            use_container_width=True
-        )
+        identidad = sha256((str(registro.name) + registro.to_json()).encode()).hexdigest()[:16]
+        ubicacion = (float(lat), float(lon)) if lat is not None and lon is not None else None
+        mapa, mapa_valido = mapa_para_pdf(ubicacion, identidad)
+        if mapa_valido:
+            pdf_bytes = generar_pdf_orden(val_orden, val_aviso, valor_status, datos_mostrar,
+                                         color_principal, titulo_rtem, mapa=mapa)
+            st.download_button(
+                label="📄 Descargar Ficha en PDF para Terreno",
+                data=pdf_bytes,
+                file_name=f"Ficha_OT_{val_orden}.pdf",
+                mime="application/pdf",
+                use_container_width=True
+            )
+        else:
+            st.info('Reemplaza o elimina la imagen inválida para descargar la ficha.')
         st.write("")
 
         st.markdown("🖼️ **Vista previa de Inspección**")

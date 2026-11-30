@@ -14,7 +14,8 @@ from urllib.request import Request, urlopen
 import pandas as pd
 import plotly.express as px
 import streamlit as st
-from diseno import aplicar_diseno, panel, preparar_mapa, generar_pdf as pdf_profesional
+from diseno import aplicar_diseno, panel, generar_pdf as pdf_profesional
+from mapas import mapa_para_pdf
 
 BASE = Path(__file__).resolve().parent
 VACIO = "Sin información"
@@ -184,19 +185,12 @@ def main():
             st.link_button(f"Buscar {termino} en Drive", "https://drive.google.com/drive/u/0/search?" + urlencode({"q": termino}), use_container_width=True)
             st.caption("La búsqueda abarca todo tu Drive; el botón anterior abre la carpeta configurada.")
         identidad = sha256((str(registro.name) + registro.to_json()).encode()).hexdigest()[:16]
-        st.markdown('#### Mapa para el PDF')
-        captura = st.file_uploader('Subir captura del mapa', type=['png', 'jpg', 'jpeg'], key=f'mapa_{identidad}')
-        st.caption('Opcional · PNG o JPG, máximo 10 MB. Conserva el marcador, los nombres y los créditos del mapa. Se incluye en el PDF de este registro; no se guarda en Drive.')
-        mapa = None
-        mapa_valido = True
-        if captura is not None:
-            try:
-                mapa = preparar_mapa(captura.getvalue())
-            except ValueError as exc:
-                mapa_valido = False
-                st.error(str(exc))
-            else:
-                st.image(mapa, caption='Esta captura se incluirá en el PDF', use_container_width=True)
+        ubicacion = None
+        if claves["lat"] and claves["lon"]:
+            ubicacion = coordenadas(f"{registro[claves['lat']]};{registro[claves['lon']]}")
+        if ubicacion is None and claves["geo"]:
+            ubicacion = coordenadas(registro[claves["geo"]])
+        mapa, mapa_valido = mapa_para_pdf(ubicacion, identidad)
         try:
             contenido = generar_pdf(registro, claves, actualizado, mapa=mapa) if mapa_valido else None
         except Exception:
@@ -214,11 +208,6 @@ def main():
         st.caption("La imagen de evidencia es temporal: no se guarda en Drive ni se incluye en el PDF. Para incorporar el mapa usa el campo Subir captura del mapa.")
         if foto:
             st.image(foto, caption=f"Evidencia · {termino}", use_container_width=True)
-        ubicacion = None
-        if claves["lat"] and claves["lon"]:
-            ubicacion = coordenadas(f"{registro[claves['lat']]};{registro[claves['lon']]}")
-        if ubicacion is None and claves["geo"]:
-            ubicacion = coordenadas(registro[claves["geo"]])
         if ubicacion is not None:
             lat, lon = ubicacion
             st.link_button("🗺️ Abrir en Google Maps", "https://www.google.com/maps/search/?" + urlencode({"api": 1, "query": f"{lat},{lon}"}), use_container_width=True)
