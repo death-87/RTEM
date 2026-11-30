@@ -6,9 +6,9 @@ import pandas as pd
 import streamlit as st
 import plotly.express as px
 from pathlib import Path
-from hashlib import sha256
+from datetime import date
 from diseno import generar_ficha_pdf
-from mapas import mapa_para_pdf
+from app import columna, exportacion_masiva, identidad_registro, mapa_de_ficha, ubicacion_registro
 
 st.set_page_config(page_title="Control y Consulta RTEM", layout="wide")
 
@@ -153,6 +153,18 @@ elif os.path.exists("logo.png"):
 # --- VISTA PRINCIPAL ---
 st.markdown(f"**Registros encontrados:** `{len(df_filtrado)}` de `{len(df)}` totales.")
 
+claves_informe = {
+    "orden": col_orden,
+    "aviso": col_aviso,
+    "estado": col_status,
+    "area": col_area,
+    "geo": columna(df, "georreferencia", "georreferenciación", "coordenadas") or col_geo,
+    "lat": columna(df, "lat", "latitud"),
+    "lon": columna(df, "lon", "lng", "longitud"),
+}
+exportacion_masiva(df, df_filtrado, claves_informe, date.today().isoformat())
+
+
 pestana_tabla, pestana_stats = st.tabs(["📊 Vista General de Datos", "📈 Panel de Estadísticas y Gráficos"])
 
 with pestana_tabla:
@@ -260,23 +272,20 @@ if (registro_seleccionado is not None) or (len(df_filtrado) == 1):
             )
             st.write("") 
         
-        lat, lon = None, None
-        url_maps = ""
-        if col_geo and registro[col_geo] != 'Sin información':
+        ubicacion = ubicacion_registro(registro, claves_informe)
+        if ubicacion is None and col_geo:
             lat, lon = extraer_coordenadas(registro[col_geo])
-            if lat and lon:
-                url_maps = f"https://www.google.com/maps/search/?api=1&query={lat},{lon}"
+            if lat is not None and lon is not None:
+                lat, lon = float(lat), float(lon)
+                if -90 <= lat <= 90 and -180 <= lon <= 180:
+                    ubicacion = (lat, lon)
 
         nombre_area = ""
         if col_area and registro[col_area] != 'Sin información':
             nombre_area = str(registro[col_area]).strip()
         titulo_rtem = f"RTEM {nombre_area}" if nombre_area else "RTEM"
 
-        identidad = sha256((str(registro.name) + registro.to_json()).encode()).hexdigest()[:16]
-        ubicacion = (float(lat), float(lon)) if lat is not None and lon is not None else None
-        if ubicacion is not None and not (-90 <= ubicacion[0] <= 90 and -180 <= ubicacion[1] <= 180):
-            ubicacion = None
-        mapa, mapa_valido = mapa_para_pdf(ubicacion, identidad)
+        mapa, mapa_valido = mapa_de_ficha(ubicacion, identidad_registro(registro))
         if mapa_valido:
             pdf_bytes = generar_pdf_orden(val_orden, val_aviso, valor_status, datos_mostrar,
                                          color_principal, titulo_rtem, mapa=mapa)
@@ -300,6 +309,8 @@ if (registro_seleccionado is not None) or (len(df_filtrado) == 1):
         st.markdown("---")
 
         if ubicacion is not None:
+            lat, lon = ubicacion
+            url_maps = f"https://www.google.com/maps/search/?api=1&query={lat},{lon}"
             st.link_button(
                 label="🗺️ Abrir en Google Maps (Pantalla completa)", 
                 url=url_maps, 

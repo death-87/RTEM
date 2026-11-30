@@ -120,6 +120,21 @@ def mapa_automatico(ubicacion, clave):
     return mapa
 
 
+def mapa_de_ficha(ubicacion, identidad):
+    mapa, mapa_valido = mapa_para_pdf(ubicacion, identidad)
+    clave = os.getenv("RTEM_GOOGLE_MAPS_API_KEY", "").strip()
+    if mapa_valido and mapa is None and ubicacion is not None and clave:
+        mapa = mapa_automatico(ubicacion, clave)
+        if mapa is not None:
+            st.image(mapa, caption="Google Maps · Esta imagen se incluirá en el PDF", use_container_width=True)
+    if mapa is not None:
+        capturas = st.session_state.setdefault("capturas_masivas_rtem", {})
+        if capturas.get(identidad) != mapa:
+            capturas[identidad] = mapa
+            st.session_state.pop("exportacion_rtem", None)
+    return mapa, mapa_valido
+
+
 def exportacion_masiva(df, vista, claves, actualizado):
     with st.expander("Exportar informes"):
         alcance = st.radio("Reparaciones", ["Resultados filtrados", "Todas las reparaciones"], horizontal=True)
@@ -261,17 +276,7 @@ def main():
             st.caption("La búsqueda abarca todo tu Drive; el botón anterior abre la carpeta configurada.")
         identidad = identidad_registro(registro)
         ubicacion = ubicacion_registro(registro, claves)
-        mapa, mapa_valido = mapa_para_pdf(ubicacion, identidad)
-        clave = os.getenv("RTEM_GOOGLE_MAPS_API_KEY", "").strip()
-        if mapa_valido and mapa is None and ubicacion is not None and clave:
-            mapa = mapa_automatico(ubicacion, clave)
-            if mapa is not None:
-                st.image(mapa, caption="Google Maps · Esta imagen se incluirá en el PDF", use_container_width=True)
-        if mapa is not None:
-            capturas = st.session_state.setdefault("capturas_masivas_rtem", {})
-            if capturas.get(identidad) != mapa:
-                capturas[identidad] = mapa
-                st.session_state.pop("exportacion_rtem", None)
+        mapa, mapa_valido = mapa_de_ficha(ubicacion, identidad)
         try:
             contenido = generar_pdf(registro, claves, actualizado, mapa=mapa) if mapa_valido else None
         except Exception:
