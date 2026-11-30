@@ -5,7 +5,8 @@ import urllib.parse
 import pandas as pd
 import streamlit as st
 import plotly.express as px
-from fpdf import FPDF
+from pathlib import Path
+from diseno import generar_ficha_pdf
 
 st.set_page_config(page_title="Control y Consulta RTEM", layout="wide")
 
@@ -35,35 +36,12 @@ MAPA_COLORES_ESTATUS = {
     "RTEM PENDIENTE REVISION": "#f1c40f"   # Amarillo
 }
 
-class PDFCustom(FPDF):
-    def footer(self):
-        # Posición a 15 mm del final de la página
-        self.set_y(-18)
-        # Buscar el logo en cualquiera de las extensiones posibles
-        logo_path = None
-        for posible in ["logojn.png", "logojn.npg", "logo.png"]:
-            if os.path.exists(posible):
-                logo_path = posible
-                break
-        
-        if logo_path:
-            # x = 175 (esquina derecha, hoja A4 ancho 210mm menos 30mm de ancho de logo), y automática, ancho = 25mm
-            try:
-                self.image(logo_path, x=170, y=self.get_y(), w=25)
-            except Exception:
-                pass
-
 def normalizar_texto(texto):
     """Elimina tildes y pasa a minúsculas para comparaciones exactas"""
     if not isinstance(texto, str):
         texto = str(texto)
     nfkd_form = unicodedata.normalize('NFKD', texto)
     return "".join([c for c in nfkd_form if not unicodedata.combining(c)]).lower().strip()
-
-def hex_to_rgb(hex_code):
-    """Convierte un color HEX a una tupla RGB para FPDF"""
-    hex_code = hex_code.lstrip('#')
-    return tuple(int(hex_code[i:i+2], 16) for i in (0, 2, 4))
 
 def generar_link_gdrive(termino_busqueda):
     """Genera un enlace de búsqueda directa dentro de la carpeta de Google Drive"""
@@ -81,107 +59,13 @@ def extraer_coordenadas(coordenadas):
     return None, None
 
 def generar_pdf_orden(val_orden, val_aviso, valor_status, datos_mostrar, color_hex, titulo_rtem):
-    """Genera el PDF usando la clase personalizada que incluye el logo abajo a la derecha"""
-    pdf = PDFCustom()
-    pdf.set_auto_page_break(auto=True, margin=20)
-    pdf.add_page()
-    rgb = hex_to_rgb(color_hex)
-    
-    # 1. Título Principal con el área
-    pdf.set_font("Arial", "B", 16)
-    pdf.set_text_color(*rgb)
-    pdf.cell(0, 7, titulo_rtem, ln=True, align="C")
-    pdf.set_text_color(0, 0, 0)
-    pdf.ln(1)
-    
-    # 2. Orden y Aviso destacados
-    pdf.set_font("Arial", "B", 10)
-    txt_orden_aviso = f"ORDEN: {val_orden}   |   AVISO: {val_aviso}"
-    pdf.cell(0, 5, txt_orden_aviso, ln=True, align="C")
-    pdf.ln(1)
-    
-    # Estatus Actual
-    pdf.set_font("Arial", "B", 9)
-    pdf.set_text_color(*rgb)
-    pdf.cell(0, 5, f"Estatus Actual: {valor_status}", ln=True)
-    pdf.set_text_color(0, 0, 0)
-    
-    pdf.ln(2)
-    pdf.set_font("Arial", "B", 10)
-    pdf.cell(0, 5, "Detalle Tecnico de la Reparacion", ln=True)
-    pdf.ln(1)
-    
-    # Filtrar datos excluidos
-    items_filtrados = []
-    for k, v in datos_mostrar.items():
-        k_str = str(k)
-        k_norm = normalizar_texto(k_str)
-        palabras_excluidas = ["unnamed", "indicador abc", "estatus", "status", "cantidad", "perfil catalogo", "perfil"]
-        if any(p in k_norm for p in palabras_excluidas):
-            continue
-        items_filtrados.append((k_str, str(v)))
-    
-    ancho_columna = 93  # Ancho de cada columna
-    pdf.set_draw_color(*rgb)
-    
-    for i in range(0, len(items_filtrados), 2):
-        k1, v1 = items_filtrados[i]
-        k1_c = k1.encode('latin-1', 'replace').decode('latin-1')
-        v1_c = v1.encode('latin-1', 'replace').decode('latin-1')
-        
-        if i + 1 < len(items_filtrados):
-            k2, v2 = items_filtrados[i+1]
-            k2_c = k2.encode('latin-1', 'replace').decode('latin-1')
-            v2_c = v2.encode('latin-1', 'replace').decode('latin-1')
-        else:
-            k2_c, v2_c = "", ""
-            
-        lineas_v1 = max(1, int(len(v1_c) / 52) + 1)
-        lineas_v2 = max(1, int(len(v2_c) / 52) + 1) if k2_c else 1
-        max_lineas = max(lineas_v1, lineas_v2)
-        
-        altura_valor = max_lineas * 4.5 + 2
-        
-        if pdf.get_y() + altura_valor + 15 > 270:
-            pdf.add_page()
-            
-        x_inicio = pdf.get_x()
-        y_inicio = pdf.get_y()
-        
-        # --- COLUMNA IZQUIERDA ---
-        pdf.set_font("Arial", "B", 7.5)
-        pdf.set_fill_color(245, 245, 245)
-        pdf.cell(ancho_columna, 4.5, f"  {k1_c}", border="TRL", fill=True)
-        pdf.cell(4, altura_valor + 4.5, "", border=0)
-        
-        # --- COLUMNA DERECHA ---
-        if k2_c:
-            pdf.set_font("Arial", "B", 7.5)
-            pdf.set_fill_color(245, 245, 245)
-            pdf.cell(ancho_columna, 4.5, f"  {k2_c}", border="TRL", fill=True, ln=True)
-        else:
-            pdf.cell(ancho_columna, 4.5, "", border=0, ln=True)
-            
-        y_despues_titulos = pdf.get_y()
-        
-        pdf.set_xy(x_inicio, y_despues_titulos)
-        pdf.set_font("Arial", "", 8)
-        pdf.multi_cell(ancho_columna, 4.5, f"  {v1_c}", border="BRL")
-        y_fin_izq = pdf.get_y()
-        
-        if k2_c:
-            pdf.set_xy(x_inicio + ancho_columna + 4, y_despues_titulos)
-            pdf.set_font("Arial", "", 8)
-            pdf.multi_cell(ancho_columna, 4.5, f"  {v2_c}", border="BRL")
-            y_fin_der = pdf.get_y()
-            max_y = max(y_fin_izq, y_fin_der)
-        else:
-            max_y = y_fin_izq
-            
-        pdf.set_xy(x_inicio, max_y + 1)
-        
-    pdf.set_draw_color(0, 0, 0)
-    return bytes(pdf.output())
+    palabras_excluidas = ("unnamed", "indicador abc", "estatus", "status",
+                         "cantidad", "perfil catalogo", "perfil")
+    detalle = [(campo, valor) for campo, valor in datos_mostrar.items()
+               if not any(palabra in normalizar_texto(campo) for palabra in palabras_excluidas)]
+    return generar_ficha_pdf(val_orden, val_aviso, valor_status, detalle, color_hex,
+                             Path(__file__).resolve().parent,
+                             area=titulo_rtem.removeprefix("RTEM").strip())
 
 # --- CARGA AUTOMÁTICA DESDE GOOGLE SHEETS (VÍA CSV SEGURO) ---
 nombre_hoja_encoded = urllib.parse.quote(NOMBRE_HOJA)

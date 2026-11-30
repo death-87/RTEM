@@ -5,8 +5,8 @@ from html import escape
 from datetime import datetime
 from reportlab.lib import colors
 from reportlab.lib.styles import ParagraphStyle
-from reportlab.lib.enums import TA_LEFT
-from reportlab.lib.pagesizes import A4
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import letter
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether, Image as PDFImage
 from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -128,66 +128,130 @@ def preparar_mapa(contenido):
 
 
 def generar_pdf(registro, claves, actualizado, colores, normalizar, base, mapa=None):
-    """Ficha imprimible A4, con cabecera repetida y detalle que puede continuar en otra página."""
+    orden = registro.get(claves['orden'], 'Sin información')
+    aviso = registro.get(claves['aviso'], 'Sin información')
+    estado = registro.get(claves['estado'], 'Sin información')
+    area = registro.get(claves['area'], 'Sin información')
+    color = colores.get(normalizar(str(estado)).upper(), TURQUESA)
+    campos_identificacion = {claves[nombre] for nombre in ('orden', 'aviso', 'estado', 'area')}
+    detalle = [(campo, valor) for campo, valor in registro.items()
+               if campo not in campos_identificacion]
+    return generar_ficha_pdf(orden, aviso, estado, detalle, color, base,
+                             area=area, actualizado=actualizado, mapa=mapa, terreno=True)
+
+
+def generar_ficha_pdf(orden, aviso, estado, detalle, color, base, *,
+                      area=None, actualizado=None, mapa=None, terreno=False):
+    """Genera las fichas RTEM con la presentación del informe de Piping."""
     salida = BytesIO()
-    orden = str(registro.get(claves['orden'], 'Sin información'))
-    aviso = str(registro.get(claves['aviso'], 'Sin información'))
-    estado = str(registro.get(claves['estado'], 'Sin información'))
-    area = str(registro.get(claves['area'], 'Sin información'))
-    color = colors.HexColor(colores.get(normalizar(estado).upper(), '#087F8C'))
-    estilos = {
-        'titulo': ParagraphStyle('titulo', fontName='Helvetica-Bold', fontSize=23, leading=28, textColor=colors.HexColor(AZUL), spaceAfter=8),
-        'seccion': ParagraphStyle('seccion', fontName='Helvetica-Bold', fontSize=11, leading=15, textColor=colors.HexColor(AZUL), spaceBefore=16, spaceAfter=10, keepWithNext=True),
-        'texto': ParagraphStyle('texto', fontName='Helvetica', fontSize=9, leading=13, textColor=colors.HexColor('#30445A'), spaceAfter=7),
-        'etiqueta': ParagraphStyle('etiqueta', fontName='Helvetica-Bold', fontSize=8, leading=11, textColor=colors.HexColor('#617389'), spaceAfter=4, keepWithNext=True),
-    }
-    def p(valor, estilo='texto'):
-        return Paragraph(escape(str(valor)).replace('\n', '<br/>'), estilos[estilo])
-    doc = SimpleDocTemplate(salida, pagesize=A4, rightMargin=42, leftMargin=42, topMargin=91, bottomMargin=51,
+    doc = SimpleDocTemplate(salida, pagesize=letter, leftMargin=36, rightMargin=36,
+                            topMargin=24, bottomMargin=40,
                             title=f'Ficha técnica RTEM - Orden {orden}', author='Control RTEM')
-    story = [p('Ficha técnica de reparación', 'titulo'), p(f'Área / {area}'), Spacer(1, 8)]
-    tarjetas = Table([[p('ORDEN', 'etiqueta'), p('AVISO', 'etiqueta')], [p(orden), p(aviso)]], colWidths=[255, 256])
-    tarjetas.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,-1),colors.HexColor('#F0F5F9')), ('BOX',(0,0),(-1,-1),.5,colors.HexColor('#DCE5EE')), ('LEFTPADDING',(0,0),(-1,-1),13), ('TOPPADDING',(0,0),(-1,0),11), ('BOTTOMPADDING',(0,1),(-1,1),10), ('VALIGN',(0,0),(-1,-1),'TOP')]))
-    story += [tarjetas, Spacer(1, 12)]
-    estado_tabla = Table([[p('ESTATUS ACTUAL', 'etiqueta'), p(estado)]], colWidths=[130, 381])
-    estado_tabla.setStyle(TableStyle([('LINEBEFORE',(0,0),(0,-1),4,color), ('BACKGROUND',(0,0),(-1,-1),colors.HexColor('#F7F9FB')), ('VALIGN',(0,0),(-1,-1),'TOP'), ('TOPPADDING',(0,0),(-1,-1),10), ('LEFTPADDING',(0,0),(-1,-1),12)]))
-    story += [estado_tabla, p('01 / Detalle técnico', 'seccion')]
-    excluidos = {claves['orden'], claves['aviso'], claves['estado'], claves['area']}
-    for campo, valor in registro.items():
-        if campo in excluidos:
-            continue
-        story += [p(campo, 'etiqueta'), p(valor), Spacer(1, 5)]
+    ancho = doc.width - 12  # El marco de ReportLab reserva 6 pt en cada borde.
+    azul = colors.HexColor('#1E3A8A')
+    gris = colors.HexColor('#F3F4F6')
+    borde = colors.HexColor('#CBD5E1')
+    estilos = {
+        'celda': ParagraphStyle('celda', fontSize=8, leading=11),
+        'etiqueta': ParagraphStyle('etiqueta', fontName='Helvetica-Bold', fontSize=8, leading=11),
+        'titulo': ParagraphStyle('titulo', fontName='Helvetica-Bold', fontSize=13,
+                                leading=15, alignment=TA_CENTER, textColor=azul),
+        'subtitulo': ParagraphStyle('subtitulo', fontSize=8, leading=11, alignment=TA_CENTER),
+        'seccion': ParagraphStyle('seccion', fontName='Helvetica-Bold', fontSize=11,
+                                 leading=14, textColor=azul, spaceBefore=10,
+                                 spaceAfter=5),
+    }
+
+    def p(valor, estilo='celda'):
+        return Paragraph(escape(str(valor)).replace('\n', '<br/>'), estilos[estilo])
+
+    def logo(nombres, max_ancho, max_alto, alineacion):
+        ruta = next((Path(base) / nombre for nombre in nombres
+                     if (Path(base) / nombre).is_file()), None)
+        if ruta is None:
+            return ''
+        imagen = PDFImage(str(ruta), mask='auto')
+        factor = min(max_ancho / imagen.imageWidth, max_alto / imagen.imageHeight)
+        imagen.drawWidth = imagen.imageWidth * factor
+        imagen.drawHeight = imagen.imageHeight * factor
+        imagen.hAlign = alineacion
+        return imagen
+
+    cabecera = Table([[
+        logo(('logojn.png', 'logojn.npg', 'logo.png'), 96, 40, 'LEFT'),
+        [p('FICHA TÉCNICA DE REPARACIÓN TEMPORAL', 'titulo'),
+         p('CONTROL DE REPARACIONES TEMPORALES · RTEM', 'subtitulo')],
+        logo(('logoenap.png',), 48, 42, 'RIGHT'),
+    ]], colWidths=[102, ancho - 204, 102], style=TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+    ]))
+
+    estilo_tabla = [
+        ('GRID', (0, 0), (-1, -1), .4, borde),
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('TOPPADDING', (0, 0), (-1, -1), 4),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+    ]
+    identificacion = Table([
+        [p('ORDEN', 'etiqueta'), p(orden), p('AVISO', 'etiqueta'), p(aviso)],
+        [p('ÁREA', 'etiqueta'), p(area or 'Sin información'),
+         p('ESTATUS ACTUAL', 'etiqueta'), p(estado, 'etiqueta')],
+    ], colWidths=[86, ancho / 2 - 86, 86, ancho / 2 - 86], splitInRow=1,
+       style=TableStyle(estilo_tabla + [
+           ('BACKGROUND', (0, 0), (0, -1), gris),
+           ('BACKGROUND', (2, 0), (2, -1), gris),
+           ('LINEBEFORE', (3, 1), (3, 1), 2, colors.HexColor(color)),
+       ]))
+
+    story = [cabecera, Spacer(1, 5), identificacion, p('1. DETALLE TÉCNICO', 'seccion')]
+    filas = [[p('CAMPO', 'etiqueta'), p('INFORMACIÓN', 'etiqueta')]]
+    filas.extend([p(campo, 'etiqueta'), p(valor)] for campo, valor in detalle)
+    if len(filas) == 1:
+        filas.append(['', p('Sin información registrada.')])
+    story.append(Table(filas, colWidths=[150, ancho - 150], repeatRows=1, splitInRow=1,
+                       style=TableStyle(estilo_tabla + [
+                           ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#E4EEDD')),
+                           ('BACKGROUND', (0, 1), (0, -1), gris),
+                       ])))
+
     if mapa is not None:
         captura = PDFImage(BytesIO(preparar_mapa(mapa)))
-        escala = min(doc.width / captura.imageWidth, 270 / captura.imageHeight)
+        escala = min(ancho / captura.imageWidth, 270 / captura.imageHeight)
         captura.drawWidth = captura.imageWidth * escala
         captura.drawHeight = captura.imageHeight * escala
         captura.hAlign = 'CENTER'
-        story += [KeepTogether([
-            p('02 / Ubicación de la reparación', 'seccion'),
-            captura, Spacer(1, 8),
-            p('Captura de mapa adjuntada manualmente para esta reparación.')
-        ])]
-    numero = 3 if mapa is not None else 2
-    story += [p(f'{numero:02d} / Registro de inspección en terreno', 'seccion'), p('Completar manualmente durante la inspección. Estos campos no constituyen una aprobación.')]
-    casillas = Table([[p('Fecha: __________________'), p('Inspector/a: __________________________')],
-                      [p('Observaciones:'), ''], ['', ''], ['', ''],
-                      [p('Firma: __________________'), p('Referencia de evidencia: _________________')]], colWidths=[255,256], rowHeights=[32,24,26,26,36])
-    casillas.setStyle(TableStyle([('VALIGN',(0,0),(-1,-1),'TOP'), ('LINEBELOW',(0,2),(-1,3),.5,colors.HexColor('#CED8E2')), ('BOX',(0,0),(-1,-1),.6,colors.HexColor('#CED8E2')), ('LEFTPADDING',(0,0),(-1,-1),10), ('TOPPADDING',(0,0),(-1,-1),8)]))
-    story += [KeepTogether([casillas])]
-    def pagina(canvas, documento):
+        story.append(KeepTogether([
+            p('2. UBICACIÓN DE LA REPARACIÓN', 'seccion'), captura, Spacer(1, 5),
+            p('Captura de mapa adjuntada manualmente para esta reparación.'),
+        ]))
+    if terreno:
+        numero = 3 if mapa is not None else 2
+        casillas = Table([
+            [p('Fecha: __________________'), p('Inspector/a: __________________________')],
+            [p('Observaciones:'), ''], ['', ''], ['', ''],
+            [p('Firma: __________________'), p('Referencia de evidencia: _________________')],
+        ], colWidths=[ancho / 2] * 2, rowHeights=[29, 21, 22, 22, 30],
+           style=TableStyle(estilo_tabla + [
+               ('SPAN', (0, 1), (1, 1)), ('SPAN', (0, 2), (1, 2)), ('SPAN', (0, 3), (1, 3)),
+               ('BACKGROUND', (0, 0), (-1, 0), gris),
+           ]))
+        story.append(KeepTogether([
+            p(f'{numero}. REGISTRO DE INSPECCIÓN EN TERRENO', 'seccion'),
+            p('Completar manualmente durante la inspección. Estos campos no constituyen una aprobación.'),
+            Spacer(1, 5), casillas,
+        ]))
+
+    def pie(canvas, documento):
         canvas.saveState()
-        w,h = A4
-        canvas.setFillColor(colors.HexColor(AZUL)); canvas.rect(0,h-63,w,63,fill=1,stroke=0)
-        canvas.setFillColor(colors.white); canvas.setFont('Helvetica-Bold',18); canvas.drawString(42,h-34,'RTEM')
-        canvas.setFont('Helvetica',8); canvas.drawString(42,h-49,'CONTROL DE REPARACIONES / FICHA PARA TERRENO')
-        logo = next((Path(base)/n for n in ['logojn.png','logo.png'] if (Path(base)/n).exists()),None)
-        if logo:
-            canvas.drawImage(str(logo),w-117,h-53,width=75,height=40,preserveAspectRatio=True,anchor='c',mask='auto')
-        canvas.setStrokeColor(colors.HexColor('#DCE5EE')); canvas.line(42,39,w-42,39)
-        canvas.setFillColor(colors.HexColor('#617389')); canvas.setFont('Helvetica',7)
-        canvas.drawString(42,27,'Consulta de datos: '+str(actualizado))
-        canvas.drawRightString(w-42,27,f'Página {documento.page}')
+        canvas.setFont('Helvetica', 7)
+        canvas.setFillColor(colors.HexColor('#526579'))
+        if actualizado is not None:
+            canvas.drawString(42, 23, f'Consulta de datos: {actualizado}')
+        canvas.drawRightString(letter[0] - 42, 23, f'Página {documento.page}')
         canvas.restoreState()
-    doc.build(story, onFirstPage=pagina, onLaterPages=pagina)
+
+    doc.build(story, onFirstPage=pie, onLaterPages=pie)
     return salida.getvalue()
